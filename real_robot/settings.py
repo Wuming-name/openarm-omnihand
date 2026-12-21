@@ -6,7 +6,7 @@ DEFAULT = Path(__file__).parent / "config/hardware.json"
 NAMES = [f"openarm_right_joint{i}" for i in range(1, 8)]
 
 
-def load(path=DEFAULT, live=False):
+def load(path=DEFAULT, live=False, *, calibration_panel=False):
     config = json.loads(Path(path).read_text(encoding="utf-8"))
     if config["arm_channel"] != "can0" or config["hand_channel"] != "can1":
         raise ValueError("This deployment is bound to verified arm CAN1/can0 and hand CAN2/can1")
@@ -27,7 +27,8 @@ def load(path=DEFAULT, live=False):
         raise ValueError("Unexpected servo/watchdog timing")
     if live:
         calibration = config["calibration"]
-        for key in ("joint_mapping_and_zero_verified", "hand_pose_and_tcp_match_training", "hardware_stop_and_support_verified"):
+        tool_check = "panel_load_and_mount_verified" if calibration_panel else "hand_pose_and_tcp_match_training"
+        for key in ("joint_mapping_and_zero_verified", tool_check, "hardware_stop_and_support_verified"):
             if calibration.get(key) is not True:
                 raise ValueError(f"Live execution blocked: calibration.{key} is not verified; see deployment README")
         seconds = calibration.get("motor_timeout_seconds_verified")

@@ -1,0 +1,17 @@
+{
+ "board_mm": [202.65,144.75],
+ "dimensions_verified": false,
+ "serial": "",
+ "rgb": [1280,720,30],
+ "depth": [848,480,30],
+ "color_options": {},
+ "model": "model/simulation/mjcf/openarm_omnihand.xml",
+ "mount_center_in_link7_m": null,
+ "mount_xyz_deg": null,
+ "mount_half_size_m": [0.155,0.112,0.045],
+ "link7_total_mass_kg": null,
+ "link7_com_m": null,
+ "obstacles_world_xyz_halfsize": [],
+ "start_q_rad": null,
+ "live_reviewed": false
+}
