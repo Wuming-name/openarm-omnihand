@@ -12,3 +12,18 @@ B_T_C_seed 是 RGB 光学系到 link0 的变换，平移单位米。difference �
 轨迹从参考点往返。标签只显示变化最大的关节，实际为多轴。600 个候选最多保留 30 个，每条采样25处，黑白区域边缘默认至少留20像素。无真实障碍物、板体碰撞、线束、遮挡、质量质心、电机超时及进入起点验证。仅供仿真，禁止直接导入实机控制。
 
 可以使用 --second 指定主示教目录，--first 指定交叉验证目录。需要目录下的 reference.json。runs/ 中的现场数据保留在本机。
+
+## Offline collision and load review
+
+Run after scene_seed with the 210 x 150 mm pattern. No CAN or motor commands.
+
+    python -m calibration.scene_seed.audit
+    python -m calibration.scene_seed.audit --start-deg -5.30031 3.92332 -16.70963 19.41989 9.89027 -14.78622 -3.66104
+
+The example uses an old probe, not live feedback. See offline_audit.json beside the report.
+Each excursion starts at the reference. Approach checks only the joint-space line from
+the supplied angles. Samples are discrete (max joint spacing 0.005 rad).
+The panel and clamp use boxes. Column, floor and mount are estimates. Existing model
+base collisions remain enabled. The 184 g payload uses a point COM 5 mm behind
+the paper for static gravity only. Original link7 inertia is unverified. This check
+does not validate dynamics, wiring, visibility, tracking or authorize motion.

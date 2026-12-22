@@ -1,0 +1,117 @@
+"""Offline only. Check saved candidate paths and estimate panel-only gravity loads."""
+import argparse
+import hashlib
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import mujoco as mj
+import numpy as np
+
+from . import __main__ as scene
+from ..arm import Arm, arr
+from ..core import T, load, save
+
+MASS = 0.184
+
+
+def add_guards(root, arm, panel, world, base, frame, nums):
+    wb = root.find("worldbody")
+
+    def box(parent, name, pose, half):
+        ET.SubElement(parent, "geom", name=name, type="box", size=nums(half),
+                      margin=".008", rgba=".9 .45 .12 .19", **frame(pose))
+
+    def offset(x, y, z):
+        return T(np.eye(3), [x, y, z])
+
+    # Panel STL coordinates in mm. Overlapping boxes avoid a hull spanning the wrist.
+    for name, center, half in [
+        ("a4", [0, 0, 5], [149, 106, 5]),
+        ("foot", [-3, -70, 10], [46, 14, 10]),
+        ("clamp", [-3, -70, 43], [46, 8, 27]),
+    ]:
+        box(arm, name, panel @ offset(*(np.array(center)/1000)), np.array(half)/1000)
+        # MuJoCo normally filters parent-child pairs.
+        link6 = root.find(".//body[@name='openarm_right_link6']")
+        for g in link6.findall("geom"):
+            if g.get("name", "").startswith("collision_"):
+                ET.SubElement(root.find("contact"), "pair", geom1=name,
+                              geom2=g.get("name"), margin=".008")
+    z = base[2, 3]
+    box(wb, "column", offset(0, 0, z-.45), [.030, .030, .55])
+    box(wb, "floor_ref", offset(0, 0, z-1.01), [1, 1, .01])
+    box(wb, "camera_box", world @ offset(0, 0, -.013), [.05, .018, .02])
+    box(wb, "mount_est", offset(.062, .035, z-.04), [.04, .032, .075])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--folder", type=Path, default=Path("runs/teach_20261222_193649"))
+    parser.add_argument("--start-deg", type=float, nargs=7)
+    args = parser.parse_args()
+    folder = args.folder
+    d = load(folder/"reference.json")
+    c = d["config"]
+    report = load(folder/"scene_seed_210x150.json")
+    digest = hashlib.sha256(Path(c["model"]).read_bytes()).hexdigest()
+    if digest != report["model_sha256"] or digest != d["model_sha256"]:
+        raise ValueError("Model mismatch")
+    scene.size = [210, 150]
+    X, _, panel, _ = scene.pose(d, scene.size)
+    if not np.allclose(X, report["B_T_C_seed"]) or report["board_mm"] != scene.size:
+        raise ValueError("Regenerate scene_seed report")
+    base = Arm(c)
+    scene.ArmWorld = base.world
+    sim = scene.build(c, X, panel, d["camera"]["rgb"], guards=True)
+    q = arr(d["q"], 7)
+    if not np.allclose(sim.fk(q), d["B_T_G"], atol=1e-5):
+        raise ValueError("Reference FK mismatch")
+    body = sim.m.body("openarm_right_link7").id
+    jac = np.zeros((3, 7))
+    com = panel[:3, 3] + panel[:3, 2]*.005
+
+    def check(a, b):
+        peak = np.zeros(7)
+        samples = max(2, int(np.ceil(np.max(abs(a-b))/.005))+1)
+        for i, v in enumerate(np.linspace(a, b, samples)):
+            try:
+                sim.check(v)
+            except ValueError as exc:
+                sim.fk(v)
+                contacts = [
+                    dict(pair=[sim.m.geom(k).name for k in ct.geom],
+                         distance_mm=round(1000*ct.dist, 2),
+                         world_mm=np.round(ct.pos*1000, 1).tolist())
+                    for ct in sim.d.contact if ct.dist < .006
+                    and not all(sim.m.geom_bodyid[k] in (0, 1) for k in ct.geom)
+                ]
+                return dict(ok=False, sample=i, samples=samples, reason=str(exc),
+                            closest=min(contacts, key=lambda x:x["distance_mm"], default=None))
+            point = sim.d.xpos[body] + sim.d.xmat[body].reshape(3, 3) @ com
+            mj.mj_jac(sim.m, sim.d, jac, None, point, body)
+            peak = np.maximum(peak, np.abs(MASS*9.81*jac[2]))
+            if np.any(abs(sim.d.qfrc_bias + MASS*9.81*jac[2]) > .85*sim.limits):
+                return dict(ok=False, sample=i, samples=samples, reason="Estimated torque")
+        return dict(ok=True, samples=samples, extra_peak_Nm=peak)
+
+    result = dict(offline_only=True, mass_kg=MASS, assumed_com_link7_m=com,
+                  reference=check(q, q), approach=None, excursions=[])
+    print("Reference", result["reference"])
+    if args.start_deg is not None:
+        start = np.deg2rad(arr(args.start_deg, 7))
+        result["approach"] = dict(start_deg=args.start_deg, **check(start, q))
+        print("Approach", result["approach"])
+    if result["reference"]["ok"]:
+        for i, pose in enumerate(report["preview_only"], 1):
+            r = check(q, arr(pose["q"], 7))
+            result["excursions"].append(dict(index=i, **r))
+            if not r["ok"]:
+                print("Rejected", i, r["reason"])
+    dest = folder/"offline_audit.json"
+    save(dest, result)
+    print("Passed", sum(r["ok"] for r in result["excursions"]), "/", len(result["excursions"]))
+    print("OFFLINE ONLY. Approximate guards and COM. No hardware authorization.", dest)
+
+
+if __name__ == "__main__":
+    main()
