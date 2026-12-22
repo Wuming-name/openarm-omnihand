@@ -59,6 +59,89 @@ def rebuild(root,tmp):
     parent.remove(old)
     return result
 
+def preview(arm, q, plans):
+    # Keep GL setup, rendering and shutdown on one thread.
+    import glfw
+    import mujoco as mj
+    import time
+    from calibration.arm import ref
+    print("Preview: MuJoCo", mj.__version__, "GLFW", glfw.get_version_string(), flush=True)
+    if not glfw.init():
+        raise RuntimeError("GLFW init failed. Check DISPLAY.")
+    window = ctx = None
+    try:
+        window = glfw.create_window(1120, 720, "OpenArm | offline preview", None, None)
+        if not window:
+            raise RuntimeError("Cannot create GLFW window")
+        glfw.make_context_current(window)
+        glfw.swap_interval(1)
+        arm.fk(q)
+        camera, opt = mj.MjvCamera(), mj.MjvOption()
+        camera.distance, camera.azimuth, camera.elevation = 1.65, 135, -18
+        camera.lookat[:] = (arm.pose(0)[:3,3] + arm.pose(7)[:3,3]) / 2
+        floor = np.array([0., 0., arm.d.xanchor[0,2] - 1.005])
+        scene = mj.MjvScene(arm.m, maxgeom=2000)
+        ctx = mj.MjrContext(arm.m, mj.mjtFontScale.mjFONTSCALE_150)
+        prev = glfw.get_cursor_pos(window)
+        def scroll(win, dx, dy):
+            camera.distance = float(np.clip(camera.distance * np.exp(-.1*dy), .1, 8))
+        glfw.set_scroll_callback(window, scroll)
+        def render(title):
+            nonlocal prev
+            glfw.poll_events()
+            if (glfw.window_should_close(window) or glfw.get_key(window, glfw.KEY_ESCAPE)
+                    or glfw.get_key(window, glfw.KEY_Q)):
+                return False
+            x,y = glfw.get_cursor_pos(window)
+            if glfw.get_mouse_button(window, glfw.MOUSE_BUTTON_LEFT):
+                camera.azimuth -= (x - prev[0]) * .35
+                camera.elevation = float(np.clip(camera.elevation - (y - prev[1]) * .35, -89, 89))
+            prev = x,y
+            w,h = glfw.get_framebuffer_size(window)
+            if w and h:
+                mj.mjv_updateScene(arm.m,arm.d,opt,None,camera,mj.mjtCatBit.mjCAT_ALL,scene)
+                if scene.ngeom < scene.maxgeom:
+                    mj.mjv_initGeom(scene.geoms[scene.ngeom],mj.mjtGeom.mjGEOM_BOX,
+                        np.array([.65,.65,.005]),floor,np.eye(3).ravel(),
+                        np.array([.35,.4,.45,.32],dtype=np.float32))
+                    scene.ngeom += 1
+                rect = mj.MjrRect(0,0,w,h)
+                mj.mjr_render(rect,scene,ctx)
+                mj.mjr_overlay(mj.mjtFont.mjFONT_NORMAL,mj.mjtGridPos.mjGRID_TOPLEFT,
+                               rect,title,"",ctx)
+                glfw.swap_buffers(window)
+            time.sleep(.01)
+            return True
+
+        for i,pose in enumerate(plans,1):
+            goal = np.asarray(pose["q"])
+            tag = "%d/%d  J%d %+d deg" % (i,len(plans),pose["joint"],pose["delta_deg"])
+            print("Preview",tag,flush=True)
+            for start,end,phase in ((q,goal,"out"),(goal,q,"return")):
+                begin = time.monotonic()
+                while True:
+                    elapsed = time.monotonic()-begin
+                    arm.fk(ref(start,end,elapsed,pose["seconds"])[0])
+                    if not render(tag+"  "+phase+"  |  Q exit"):
+                        print("Stopped before completion",flush=True)
+                        return
+                    if elapsed >= pose["seconds"]:
+                        break
+            print("Returned",tag,flush=True)
+        print("Playback complete. Q / Esc to close.",flush=True)
+        while render("Playback complete  |  Q / Esc to close"):
+            glfw.wait_events_timeout(.05)
+    finally:
+        print("Closing renderer",flush=True)
+        try:
+            if ctx is not None:
+                ctx.free()
+        finally:
+            if window:
+                glfw.destroy_window(window)
+            glfw.terminate()
+        print("Renderer closed",flush=True)
+
 def compare(config,poses,show=False):
     baseline=Arm(config)
     with tempfile.TemporaryDirectory() as tmp:
@@ -79,27 +162,12 @@ def compare(config,poses,show=False):
         plans=candidates(test,q)
         print('offline candidates',len(plans),'/ 8',flush=True)
         if show and plans:
-            from teach_openarm import viewer
-            from calibration.arm import ref
-            import time
-            test.fk(q)
-            with viewer(test) as win:
-                for pose in plans:
-                    goal=np.asarray(pose["q"])
-                    print('Preview J%d %+d deg'%(pose["joint"],pose["delta_deg"]),flush=True)
-                    for start,end in ((q,goal),(goal,q)):
-                        begin=time.monotonic()
-                        while win.is_running():
-                            elapsed=time.monotonic()-begin
-                            with win.lock():
-                                test.fk(ref(start,end,elapsed,pose["seconds"])[0])
-                            win.sync()
-                            if elapsed>=pose["seconds"]:break
-                            time.sleep(.02)
-                        if not win.is_running():return test
+            preview(test,q,plans)
     return test
 
 if __name__=='__main__':
+    import faulthandler
+    faulthandler.enable()
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('folder',type=Path,nargs='+')
     p.add_argument('--viewer',action='store_true')
