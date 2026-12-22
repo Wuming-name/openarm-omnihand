@@ -14,6 +14,35 @@ from ..core import T, load, save
 MASS = 0.184
 
 
+def segment_base(root, tmp):
+    """Clip every triangle of the stock pedestal before MuJoCo hull generation."""
+    from wrist_review import split
+    parent = root.find(".//body[@name='openarm_right_link0']")
+    old = parent.find("geom[@name='collision_openarm_body_link0_0']")
+    assets = root.find("asset")
+    mesh = assets.find("mesh[@name='%s']" % old.get("mesh"))
+    raw = Path(mesh.get("file")).read_bytes().replace(b"\r\n", b"\n")
+    if hashlib.sha256(raw).hexdigest() != "5f929ca546645e03f83778c1b16e738b7718131ec26acee799ff0d5e66bef4d1":
+        raise ValueError("Unknown base mesh; review before splitting")
+    lines = raw.decode().splitlines()
+    vertices = np.array([l.split()[1:] for l in lines if l.startswith("v ")], float)
+    faces = np.array([l.split()[1:] for l in lines if l.startswith("f ")], int)-1
+    bottom, rest = split(vertices[faces], 2, .080)
+    brace, rest = split(rest, 2, .230)
+    middle, top = split(rest, 2, .590)
+    for name, polygons in zip(("base_bottom", "base_brace", "base_column", "base_top"),
+                              (bottom, brace, middle, top)):
+        points = np.unique(np.vstack(polygons), axis=0)
+        if name == "base_column" and np.max(abs(points[:, :2])) > .0301:
+            raise ValueError("Unexpected column dimensions")
+        path = Path(tmp)/(name+".obj")
+        # Vertex-only OBJ: MuJoCo computes the convex hull of each full point set.
+        path.write_text("".join("v %.14g %.14g %.14g\n" % tuple(p) for p in points))
+        ET.SubElement(assets, "mesh", name=name, file=str(path.resolve()))
+        ET.SubElement(parent, "geom", dict(old.attrib, name=name, mesh=name, margin=".008"))
+    parent.remove(old)
+
+
 def add_guards(root, arm, panel, world, base, frame, nums):
     wb = root.find("worldbody")
 
@@ -48,6 +77,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--folder", type=Path, default=Path("runs/teach_20261222_193649"))
     parser.add_argument("--start-deg", type=float, nargs=7)
+    parser.add_argument("--original-base", action="store_true")
     args = parser.parse_args()
     folder = args.folder
     d = load(folder/"reference.json")
@@ -62,7 +92,8 @@ def main():
         raise ValueError("Regenerate scene_seed report")
     base = Arm(c)
     scene.ArmWorld = base.world
-    sim = scene.build(c, X, panel, d["camera"]["rgb"], guards=True)
+    sim = scene.build(c, X, panel, d["camera"]["rgb"], guards=True,
+                      split_base=not args.original_base)
     q = arr(d["q"], 7)
     if not np.allclose(sim.fk(q), d["B_T_G"], atol=1e-5):
         raise ValueError("Reference FK mismatch")
@@ -72,6 +103,7 @@ def main():
 
     def check(a, b):
         peak = np.zeros(7)
+        minimum = (float("inf"), -1)
         samples = max(2, int(np.ceil(np.max(abs(a-b))/.005))+1)
         for i, v in enumerate(np.linspace(a, b, samples)):
             try:
@@ -87,12 +119,16 @@ def main():
                 ]
                 return dict(ok=False, sample=i, samples=samples, reason=str(exc),
                             closest=min(contacts, key=lambda x:x["distance_mm"], default=None))
+            gap = mj.mj_geomDistance(sim.m, sim.d, sim.m.geom("a4").id,
+                                     sim.m.geom("column").id, 2., None)
+            minimum = min(minimum, (gap, i))
             point = sim.d.xpos[body] + sim.d.xmat[body].reshape(3, 3) @ com
             mj.mj_jac(sim.m, sim.d, jac, None, point, body)
             peak = np.maximum(peak, np.abs(MASS*9.81*jac[2]))
             if np.any(abs(sim.d.qfrc_bias + MASS*9.81*jac[2]) > .85*sim.limits):
                 return dict(ok=False, sample=i, samples=samples, reason="Estimated torque")
-        return dict(ok=True, samples=samples, extra_peak_Nm=peak)
+        return dict(ok=True, samples=samples, extra_peak_Nm=peak,
+                    a4_column_min_mm=round(minimum[0]*1000, 2), min_sample=minimum[1])
 
     result = dict(offline_only=True, mass_kg=MASS, assumed_com_link7_m=com,
                   reference=check(q, q), approach=None, excursions=[])
@@ -107,7 +143,8 @@ def main():
             result["excursions"].append(dict(index=i, **r))
             if not r["ok"]:
                 print("Rejected", i, r["reason"])
-    dest = folder/"offline_audit.json"
+    result["base_model"] = "original" if args.original_base else "segmented"
+    dest = folder/("offline_audit_original.json" if args.original_base else "offline_audit.json")
     save(dest, result)
     print("Passed", sum(r["ok"] for r in result["excursions"]), "/", len(result["excursions"]))
     print("OFFLINE ONLY. Approximate guards and COM. No hardware authorization.", dest)

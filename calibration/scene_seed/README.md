@@ -27,3 +27,9 @@ The panel and clamp use boxes. Column, floor and mount are estimates. Existing m
 base collisions remain enabled. The 184 g payload uses a point COM 5 mm behind
 the paper for static gravity only. Original link7 inertia is unverified. This check
 does not validate dynamics, wiring, visibility, tracking or authorize motion.
+
+The offline audit clips the stock base mesh at 80, 230 and 590 mm and
+builds four convex collision volumes. --original-base retains the old single
+hull for comparison and writes offline_audit_original.json. The a4_column_min_mm
+field refers only to the A4 box versus the 60 mm column box, at sampled poses.
+It is neither a measured gap nor the minimum over all collision pairs.
