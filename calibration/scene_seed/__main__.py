@@ -19,7 +19,7 @@ def pose(d,wh):
     Y=panel@T(np.eye(3),[-wh[0]/2000,-wh[1]/2000,0])
     return np.array(d["B_T_G"])@Y@inv(n),Y,panel,obs
 
-def build(c,X,panel,intr,guards=False,split_base=False):
+def build(c,X,panel,intr,guards=False,split_base=False,height_mm=698.):
     import xml.etree.ElementTree as et
     file=Path(__file__).with_name("A_panel.stl").resolve()
     if hashlib.sha256(file.read_bytes()).hexdigest()!="49d11596a36d0333c7f855c7392d349f9e31d0e40e471d1071c2feb7b694d22d":raise ValueError("A_panel.stl mismatch")
@@ -31,13 +31,13 @@ def build(c,X,panel,intr,guards=False,split_base=False):
             wr.rebuild(root,tmp)
             if split_base:
                 from .audit import segment_base
-                segment_base(root,tmp)
+                segment_base(root,tmp,height_mm)
             wb=root.find("worldbody")
             arm=root.find(".//body[@name='openarm_right_link7']")
             world=ArmWorld@X
             if guards:
                 from .audit import add_guards
-                add_guards(root, arm, panel, world, ArmWorld, frame, nums)
+                add_guards(root, arm, panel, world, ArmWorld, frame, nums,height_mm)
             visual=dict(contype="0",conaffinity="0",group="1")
             et.SubElement(root.find("asset"),"mesh",name="plateA",file=str(file),scale=".001 .001 .001")
             et.SubElement(arm,"geom",name="printed_panel",type="mesh",mesh="plateA",rgba=".94 .94 .93 1",**frame(panel),**visual)

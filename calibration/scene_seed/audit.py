@@ -14,7 +14,7 @@ from ..core import T, load, save
 MASS = 0.184
 
 
-def segment_base(root, tmp):
+def segment_base(root, tmp, height_mm=698.):
     """Clip every triangle of the stock pedestal before MuJoCo hull generation."""
     from wrist_review import split
     parent = root.find(".//body[@name='openarm_right_link0']")
@@ -33,6 +33,13 @@ def segment_base(root, tmp):
     for name, polygons in zip(("base_bottom", "base_brace", "base_column", "base_top"),
                               (bottom, brace, middle, top)):
         points = np.unique(np.vstack(polygons), axis=0)
+        # OBJ +Z is world up. Keep shoulder and FK fixed; move foot and brace together.
+        # Extend the column through the gap, including its original perimeter.
+        extension = (height_mm - 698.) / 1000
+        if name in ("base_bottom", "base_brace"):
+            points[:, 2] -= extension
+        elif name == "base_column":
+            points[:, 2] -= extension * (.590 - points[:, 2]) / .360
         if name == "base_column" and np.max(abs(points[:, :2])) > .0301:
             raise ValueError("Unexpected column dimensions")
         path = Path(tmp)/(name+".obj")
@@ -43,7 +50,7 @@ def segment_base(root, tmp):
     parent.remove(old)
 
 
-def add_guards(root, arm, panel, world, base, frame, nums):
+def add_guards(root, arm, panel, world, base, frame, nums, height_mm=698.):
     wb = root.find("worldbody")
 
     def box(parent, name, pose, half):
@@ -67,8 +74,9 @@ def add_guards(root, arm, panel, world, base, frame, nums):
                 ET.SubElement(root.find("contact"), "pair", geom1=name,
                               geom2=g.get("name"), margin=".008")
     z = base[2, 3]
-    box(wb, "column", offset(0, 0, z-.45), [.030, .030, .55])
-    box(wb, "floor_ref", offset(0, 0, z-1.01), [1, 1, .01])
+    height = height_mm / 1000
+    box(wb, "column", offset(0, 0, z+(.1-height)/2), [.030, .030, (.1+height)/2])
+    box(wb, "support_plane", offset(0, 0, z-height-.01), [1, 1, .01])
     box(wb, "camera_box", world @ offset(0, 0, -.013), [.05, .018, .02])
     box(wb, "mount_est", offset(.062, .035, z-.04), [.04, .032, .075])
 
@@ -78,7 +86,12 @@ def main():
     parser.add_argument("--folder", type=Path, default=Path("runs/teach_20261222_193649"))
     parser.add_argument("--start-deg", type=float, nargs=7)
     parser.add_argument("--original-base", action="store_true")
+    parser.add_argument("--height-mm", type=float, default=698.,
+                        help="J1 axis to underside of metal base, not floor")
     args = parser.parse_args()
+    if not 698 <= args.height_mm <= 1500 or (args.original_base and args.height_mm != 698):
+        parser.error("Expected extended 6060 stand 698..1500 mm; original mesh fixed at 698")
+    print("J1 to metal base underside (mm)", args.height_mm)
     folder = args.folder
     d = load(folder/"reference.json")
     c = d["config"]
@@ -93,7 +106,7 @@ def main():
     base = Arm(c)
     scene.ArmWorld = base.world
     sim = scene.build(c, X, panel, d["camera"]["rgb"], guards=True,
-                      split_base=not args.original_base)
+                      split_base=not args.original_base, height_mm=args.height_mm)
     q = arr(d["q"], 7)
     if not np.allclose(sim.fk(q), d["B_T_G"], atol=1e-5):
         raise ValueError("Reference FK mismatch")
@@ -144,7 +157,10 @@ def main():
             if not r["ok"]:
                 print("Rejected", i, r["reason"])
     result["base_model"] = "original" if args.original_base else "segmented"
+    result["height_mm"] = args.height_mm
     dest = folder/("offline_audit_original.json" if args.original_base else "offline_audit.json")
+    if args.height_mm != 698:
+        dest = folder/f"offline_audit_{args.height_mm:g}mm.json"
     save(dest, result)
     print("Passed", sum(r["ok"] for r in result["excursions"]), "/", len(result["excursions"]))
     print("OFFLINE ONLY. Approximate guards and COM. No hardware authorization.", dest)

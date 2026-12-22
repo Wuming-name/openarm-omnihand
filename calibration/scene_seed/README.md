@@ -33,3 +33,16 @@ builds four convex collision volumes. --original-base retains the old single
 hull for comparison and writes offline_audit_original.json. The a4_column_min_mm
 field refers only to the A4 box versus the 60 mm column box, at sampled poses.
 It is neither a measured gap nor the minimum over all collision pairs.
+
+## Read-only Ubuntu snapshot
+
+    python -m calibration.scene_seed.preflight --height-mm 1000
+
+Requires the existing Ubuntu read_only_probe Reader patch and disabled motors on can1.
+Closes the read-only bus before starting the offline audit. Saves 30 feedback samples
+and raw TIMEOUT registers under runs. No TIMEOUT unit conversion is assumed.
+Height is J1 axis to underside of metal plate. The offline guards extend the column,
+shift foot and brace, and use a support plane at the underside. The visual mesh,
+world FK and live controller remain unchanged. Use --height-mm 1000 with audit
+as well when checking a saved start manually. Original 698 mm remains the default.
+The 210 x 150 report uses the teaching record, independent of runs/site.json.
