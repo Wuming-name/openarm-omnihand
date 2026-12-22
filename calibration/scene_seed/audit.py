@@ -111,11 +111,14 @@ def main():
     if not np.allclose(sim.fk(q), d["B_T_G"], atol=1e-5):
         raise ValueError("Reference FK mismatch")
     body = sim.m.body("openarm_right_link7").id
+    wrist = float(sim.m.body_mass[body])
+    print("Offline wrist + panel (kg)", wrist, "+", MASS, "=", wrist + MASS)
     jac = np.zeros((3, 7))
     com = panel[:3, 3] + panel[:3, 2]*.005
 
     def check(a, b):
         peak = np.zeros(7)
+        total_peak = np.zeros(7)
         minimum = (float("inf"), -1)
         samples = max(2, int(np.ceil(np.max(abs(a-b))/.005))+1)
         for i, v in enumerate(np.linspace(a, b, samples)):
@@ -138,12 +141,14 @@ def main():
             point = sim.d.xpos[body] + sim.d.xmat[body].reshape(3, 3) @ com
             mj.mj_jac(sim.m, sim.d, jac, None, point, body)
             peak = np.maximum(peak, np.abs(MASS*9.81*jac[2]))
-            if np.any(abs(sim.d.qfrc_bias + MASS*9.81*jac[2]) > .85*sim.limits):
+            total = abs(sim.d.qfrc_bias + MASS*9.81*jac[2])
+            total_peak = np.maximum(total_peak, total)
+            if np.any(total > .85*sim.limits):
                 return dict(ok=False, sample=i, samples=samples, reason="Estimated torque")
-        return dict(ok=True, samples=samples, extra_peak_Nm=peak,
+        return dict(ok=True, samples=samples, extra_peak_Nm=peak, gravity_peak_Nm=total_peak,
                     a4_column_min_mm=round(minimum[0]*1000, 2), min_sample=minimum[1])
 
-    result = dict(offline_only=True, mass_kg=MASS, assumed_com_link7_m=com,
+    result = dict(offline_only=True, mass_kg=MASS, bare_wrist_kg=wrist, assumed_com_link7_m=com,
                   reference=check(q, q), approach=None, excursions=[])
     print("Reference", result["reference"])
     if args.start_deg is not None:

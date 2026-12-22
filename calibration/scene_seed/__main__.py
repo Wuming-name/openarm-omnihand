@@ -34,6 +34,8 @@ def build(c,X,panel,intr,guards=False,split_base=False,height_mm=698.):
                 segment_base(root,tmp,height_mm)
             wb=root.find("worldbody")
             arm=root.find(".//body[@name='openarm_right_link7']")
+            from .load_model import restore_wrist
+            restore_wrist(arm,c)
             world=ArmWorld@X
             if guards:
                 from .audit import add_guards

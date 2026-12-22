@@ -46,3 +46,12 @@ shift foot and brace, and use a support plane at the underside. The visual mesh,
 world FK and live controller remain unchanged. Use --height-mm 1000 with audit
 as well when checking a saved start manually. Original 698 mm remains the default.
 The 210 x 150 report uses the teaching record, independent of runs/site.json.
+
+## Offline load model
+
+The stock MJCF wrist includes 15 g adapter, 159.4 g palm and 40 g fixed
+middle finger link. Scene seed restores the URDF bare link7 inertia (101.48 g)
+and removes the adapter. The audit adds static gravity for the entire 184 g
+mount once using its assumed center, 5 mm behind the paper. gravity_peak_Nm
+includes the whole arm, extra_peak_Nm only the mount. This is not a dynamic
+simulation or a live controller update. No calibration flags are changed.
