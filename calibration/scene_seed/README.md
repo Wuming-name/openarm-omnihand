@@ -55,3 +55,14 @@ and removes the adapter. The audit adds static gravity for the entire 184 g
 mount once using its assumed center, 5 mm behind the paper. gravity_peak_Nm
 includes the whole arm, extra_peak_Nm only the mount. This is not a dynamic
 simulation or a live controller update. No calibration flags are changed.
+
+## Static hold review (offline only)
+
+    python -m calibration.scene_seed.hold_review runs/snapshot_20261222_215631_548301.json
+
+Use the snapshot from preflight with the matching runs/hardware.json, second
+teaching record, 1000 mm stand and 210 x 150 pattern. No CAN access. The tool
+evaluates each sample independently with NativeMITServo at the median target,
+counts frames above the 0.02 rad/s startup speed check and estimates gravity.
+This does not test 500 Hz deadlines, sustained loads, closed-loop stability,
+physical support, the motor watchdog or the live model. No live flags change.
